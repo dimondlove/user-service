@@ -25,11 +25,7 @@
         </encoder>
     </appender>
 
-    <logger name="dao" level="DEBUG"/>
-    <logger name="service" level="DEBUG"/>
-    <logger name="ui" level="DEBUG"/>
-    <logger name="utils" level="DEBUG"/>
-    <logger name="Main" level="DEBUG"/>
+    <logger name="ru.rudnev.userservice" level="DEBUG"/>
     <logger name="org.hibernate.SQL" level="DEBUG"/>
 
     <root level="INFO">

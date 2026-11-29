@@ -7,7 +7,7 @@
         </encoder>
     </appender>
 
-    <logger name="dao" level="OFF"/>
+    <logger name="ru.rudnev.userservice.exception" level="OFF"/>
 
     <root level="WARN">
         <appender-ref ref="CONSOLE"/>
