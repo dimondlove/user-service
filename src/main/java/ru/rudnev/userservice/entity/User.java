@@ -1,4 +1,4 @@
-package models;
+package ru.rudnev.userservice.entity;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
