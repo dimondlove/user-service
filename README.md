@@ -1,12 +1,14 @@
 # user-service
 
-REST API для управления пользователями на Spring Boot 4, Spring Data JPA и PostgreSQL.
+REST API для управления пользователями на Spring Boot 4, Spring Data JPA и PostgreSQL. При создании или удалении пользователя сервис отправляет событие в Apache Kafka для последующей отправки email-уведомления микросервисом `notification-service`.
 
 ## Стек
 
 - Java 17
 - Spring Boot 4.0.9 (Web MVC, Data JPA, Validation)
+- Spring Kafka (Kafka Producer)
 - PostgreSQL 16 (в Docker)
+- Apache Kafka (в Docker, KRaft)
 - JUnit 5, Mockito, MockMvc, Testcontainers
 
 ## Требования
@@ -15,69 +17,247 @@ REST API для управления пользователями на Spring Bo
 - Docker и Docker Compose
 - Maven (или запуск из IntelliJ IDEA)
 
+## Архитектура взаимодействия
+
+При создании или удалении пользователя `user-service` отправляет событие в Kafka. Микросервис `notification-service` получает событие и отправляет соответствующее уведомление на email пользователя.
+
+```text
+       user-service
+            |
+            | Создание / удаление пользователя
+            |
+            v
+       UserService
+            |
+            v
+    UserEventProducer
+            |
+            v
+       Apache Kafka
+       Topic: user-events
+            |
+            v
+    notification-service
+            |
+            v
+       EmailService
+            |
+            v
+       Email пользователя
+```
+
+### Формат событий Kafka
+
+При создании пользователя:
+
+```json
+{
+  "email": "ivan@mail.ru",
+  "operation": "CREATED"
+}
+```
+
+При удалении пользователя:
+
+```json
+{
+  "email": "ivan@mail.ru",
+  "operation": "DELETED"
+}
+```
+
+Поддерживаемые операции:
+
+| Операция | Описание |
+|----------|----------|
+| `CREATED` | Пользователь успешно создан |
+| `DELETED` | Пользователь удалён |
+
+Событие содержит email пользователя и тип операции.
+
+Отправка события выполняется после успешного завершения транзакции базы данных.
+
 ## Запуск
 
-### 1. База данных
+### 1. База данных и Kafka
 
 В корне проекта лежат `docker-compose.yml` и `init.sql`. Таблица `users` создаётся автоматически из `init.sql` при первом запуске.
+
+В `docker-compose.yml` должен быть настроен сервис PostgreSQL и добавлен Kafka.
+
+Пример конфигурации Kafka (добавить в существующий `docker-compose.yml`, сохранив настройки PostgreSQL):
+
+```yaml
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+```
+
+В секцию `volumes` верхнего уровня добавь:
+
+```yaml
+  kafka-data:
+```
+
+Запуск PostgreSQL и Kafka:
 
 ```bash
 docker compose up -d
 ```
 
-Проверить, что БД поднялась:
+Проверить состояние контейнеров:
 
 ```bash
 docker compose ps
+```
+
+Посмотреть логи Kafka:
+
+```bash
+docker logs -f kafka
+```
+
+Посмотреть логи PostgreSQL:
+
+```bash
 docker compose logs -f postgres
 ```
 
+### 2. Создание Kafka Topic
+
+Для обмена событиями используется топик `user-events`.
+
+Создать топик:
+
+```bash
+docker exec -it kafka /opt/kafka/bin/kafka-topics.sh \
+  --create \
+  --topic user-events \
+  --bootstrap-server localhost:9092 \
+  --partitions 1 \
+  --replication-factor 1
+```
+
+Проверить существующие топики:
+
+```bash
+docker exec -it kafka /opt/kafka/bin/kafka-topics.sh \
+  --list \
+  --bootstrap-server localhost:9092
+```
+
+Посмотреть информацию о топике:
+
+```bash
+docker exec -it kafka /opt/kafka/bin/kafka-topics.sh \
+  --describe \
+  --topic user-events \
+  --bootstrap-server localhost:9092
+```
+
+### 3. Параметры подключения к PostgreSQL
+
 Параметры подключения (совпадают с `application.properties`):
 
-| Параметр | Значение     |
-|----------|--------------|
-| Хост     | localhost    |
-| Порт     | 5432         |
-| База     | user_service |
-| Логин    | postgres     |
-| Пароль   | postgres     |
+| Параметр | Значение |
+|----------|----------|
+| Хост | localhost |
+| Порт | 5432 |
+| База | user_service |
+| Логин | postgres |
+| Пароль | postgres |
 
-### 2. Приложение
+### 4. Настройки Kafka
+
+В `src/main/resources/application.properties`:
+
+```properties
+spring.kafka.bootstrap-servers=localhost:9092
+
+spring.kafka.producer.key-serializer=org.apache.kafka.common.serialization.StringSerializer
+spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JsonSerializer
+
+app.kafka.topic.user-events=user-events
+```
+
+Kafka Producer отправляет сообщения в топик `user-events`.
+
+В качестве ключа сообщения используется email пользователя.
+
+### 5. Запуск приложения
 
 ```bash
 mvn spring-boot:run
 ```
 
-или запустить класс `UserServiceApplication` из IDE. Приложение стартует на `http://localhost:8080`.
+или запустить класс `UserServiceApplication` из IDE.
 
-### 3. Остановка
+Приложение стартует на `http://localhost:8080`.
+
+### 6. Остановка
 
 ```bash
-docker compose stop     # остановить БД, данные сохраняются
+docker compose stop     # остановить БД и Kafka, данные сохраняются
 docker compose start    # запустить снова
-docker compose down     # удалить контейнер, данные остаются в томе pgdata
+docker compose down     # удалить контейнеры, данные остаются в томах
 ```
 
-Полный сброс БД (данные будут удалены):
+Полный сброс БД и Kafka (данные будут удалены):
 
 ```bash
 docker compose down -v
 docker compose up -d
 ```
 
-Скрипт `init.sql` выполняется только при первом запуске с пустым томом. Если меняешь структуру таблицы, пересоздай том командой выше.
+Скрипт `init.sql` выполняется только при первом запуске с пустым томом PostgreSQL. Если меняешь структуру таблицы, пересоздай том командой выше.
+
+### 7. Запуск всей системы
+
+Для полноценной работы уведомлений необходимо запустить оба микросервиса.
+
+Порядок запуска:
+
+1. Запустить PostgreSQL и Kafka через Docker Compose.
+2. Создать топик `user-events`.
+3. Запустить `notification-service`.
+4. Запустить `user-service`.
+
+После этого оба приложения смогут взаимодействовать через Kafka.
 
 ## API
 
 Базовый URL: `http://localhost:8080/api/users`
 
-| Метод  | URL               | Описание                    | Успех            | Ошибки        |
-|--------|-------------------|-----------------------------|------------------|---------------|
-| GET    | `/api/users`      | Список всех пользователей   | 200              |               |
-| GET    | `/api/users/{id}` | Пользователь по id          | 200              | 404           |
-| POST   | `/api/users`      | Создать пользователя        | 201 + `Location` | 400, 409      |
-| PUT    | `/api/users/{id}` | Обновить пользователя       | 200              | 400, 404, 409 |
-| DELETE | `/api/users/{id}` | Удалить пользователя        | 204              | 404           |
+| Метод | URL | Описание | Успех | Ошибки |
+|-------|-----|----------|-------|--------|
+| GET | `/api/users` | Список всех пользователей | 200 | |
+| GET | `/api/users/{id}` | Пользователь по id | 200 | 404 |
+| POST | `/api/users` | Создать пользователя | 201 + `Location` | 400, 409 |
+| PUT | `/api/users/{id}` | Обновить пользователя | 200 | 400, 404, 409 |
+| DELETE | `/api/users/{id}` | Удалить пользователя | 204 | 404 |
 
 ### Тело запроса (POST и PUT)
 
@@ -89,11 +269,11 @@ docker compose up -d
 }
 ```
 
-| Поле  | Правила                                           |
-|-------|---------------------------------------------------|
-| name  | обязательное, до 100 символов                     |
-| email | обязательное, корректный формат, до 150 символов  |
-| age   | обязательное, от 0 до 150                         |
+| Поле | Правила |
+|------|---------|
+| name | обязательное, до 100 символов |
+| email | обязательное, корректный формат, до 150 символов |
+| age | обязательное, от 0 до 150 |
 
 Имя обрезается по краям, email приводится к нижнему регистру. Email должен быть уникальным.
 
@@ -123,11 +303,29 @@ docker compose up -d
 }
 ```
 
-| Статус | Когда                                                      |
-|--------|------------------------------------------------------------|
-| 400    | невалидные данные, сломанный JSON, id не число             |
-| 404    | пользователь не найден                                     |
-| 409    | email уже занят                                            |
+| Статус | Когда |
+|--------|-------|
+| 400 | невалидные данные, сломанный JSON, id не число |
+| 404 | пользователь не найден |
+| 409 | email уже занят |
+
+## Kafka Producer
+
+За отправку событий отвечает класс `UserEventProducer`.
+
+События отправляются в следующих случаях:
+
+| Метод UserService | Событие Kafka |
+|-------------------|---------------|
+| `create()` | `CREATED` |
+| `delete()` | `DELETED` |
+| `update()` | Событие не отправляется |
+
+Отправка выполняется после успешного commit транзакции БД.
+
+Если транзакция откатывается, событие не отправляется.
+
+Важно: текущая реализация не гарантирует доставку события при недоступности Kafka после commit БД. Для гарантированной доставки в дальнейшем можно использовать Transactional Outbox Pattern.
 
 ## Тесты
 
@@ -135,26 +333,39 @@ docker compose up -d
 mvn test
 ```
 
-| Класс                     | Тип                                                  | Docker |
-|---------------------------|------------------------------------------------------|--------|
-| `UserControllerTest`      | API через MockMvc, сервис замокан                    | не нужен |
-| `UserServiceTest`         | юнит-тесты, Mockito                                  | не нужен |
-| `UserApiIntegrationTest`  | сквозные тесты на PostgreSQL в Testcontainers        | **нужен** |
+| Класс | Тип | Docker |
+|-------|-----|--------|
+| `UserControllerTest` | API через MockMvc, сервис замокан | не нужен |
+| `UserServiceTest` | юнит-тесты, Mockito | не нужен |
+| `UserApiIntegrationTest` | сквозные тесты на PostgreSQL в Testcontainers | **нужен** |
 
 Тестовая БД поднимается и удаляется автоматически и не затрагивает БД из `docker-compose.yml`. Схема в ней создаётся из `init.sql`, перед каждым тестом таблица очищается.
 
 ## Структура проекта
 
-```
+```text
 src/main/java/ru/rudnev/userservice/
 ├── UserServiceApplication.java
-├── controller/   UserController
-├── dto/          UserRequest, UserResponse, ApiError
-├── entity/       User
-├── exception/    UserNotFoundException, EmailAlreadyExistsException, GlobalExceptionHandler
-├── mapper/       UserMapper
-├── repository/   UserRepository (Spring Data JPA)
-└── service/      UserService
+├── controller/
+│   └── UserController
+├── dto/
+│   ├── UserRequest
+│   ├── UserResponse
+│   └── UserEvent
+├── entity/
+│   ├── User
+│   └── UserEventType
+├── exception/
+│   ├── UserNotFoundException
+│   ├── EmailAlreadyExistsException
+│   └── GlobalExceptionHandler
+├── mapper/
+│   └── UserMapper
+├── repository/
+│   └── UserRepository
+└── service/
+    ├── UserService
+    └── UserEventProducer
 ```
 
 Entity наружу не отдаётся: контроллер работает только с DTO.
@@ -162,3 +373,6 @@ Entity наружу не отдаётся: контроллер работает
 ## Логи
 
 Пишутся в консоль (INFO и выше) и в файл `logs/user-service.log`. В файл также попадают SQL-запросы к БД. Настройка в `src/main/resources/logback.xml`.
+
+В логах Kafka Producer можно увидеть информацию об отправке событий и возможных ошибках.
+

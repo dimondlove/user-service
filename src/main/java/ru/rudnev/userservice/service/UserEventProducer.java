@@ -1,0 +1,53 @@
+package ru.rudnev.userservice.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.stereotype.Service;
+
+import ru.rudnev.userservice.dto.UserEvent;
+
+@Service
+public class UserEventProducer {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(UserEventProducer.class);
+
+    private final KafkaTemplate<String, UserEvent> kafkaTemplate;
+
+    @Value("${app.kafka.topic.user-events}")
+    private String topic;
+
+    public UserEventProducer(
+            KafkaTemplate<String, UserEvent> kafkaTemplate
+    ) {
+        this.kafkaTemplate = kafkaTemplate;
+    }
+
+    public void sendEvent(UserEvent event) {
+
+        kafkaTemplate.send(
+                topic,
+                event.email(),
+                event
+        ).whenComplete((result, exception) -> {
+
+            if (exception != null) {
+                log.error(
+                        "Ошибка отправки события в Kafka: {}",
+                        event,
+                        exception
+                );
+            } else {
+                log.info(
+                        "Событие отправлено в Kafka: topic={}, email={}, operation={}",
+                        topic,
+                        event.email(),
+                        event.operation()
+                );
+            }
+        });
+    }
+}

@@ -7,16 +7,21 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import ru.rudnev.userservice.dto.UserEvent;
 import ru.rudnev.userservice.entity.User;
+import ru.rudnev.userservice.entity.UserEventType;
+import ru.rudnev.userservice.service.UserEventProducer;
 import ru.rudnev.userservice.repository.UserRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -40,6 +45,9 @@ class UserApiIntegrationTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @MockitoBean
+    private UserEventProducer userEventProducer;
 
     @BeforeEach
     void cleanDatabase() {
@@ -76,6 +84,7 @@ class UserApiIntegrationTest {
         User saved = userRepository.findByEmail("ivan@mail.ru").orElseThrow();
         assertEquals("Ivan", saved.getName());
         assertEquals(1, userRepository.count());
+        verify(userEventProducer).sendEvent(new UserEvent("ivan@mail.ru", UserEventType.CREATED));
     }
 
     @Test
@@ -218,6 +227,7 @@ class UserApiIntegrationTest {
         mockMvc.perform(get("/api/users/" + id))
                 .andExpect(status().isNotFound());
         assertEquals(0, userRepository.count());
+        verify(userEventProducer).sendEvent(new UserEvent("ivan@mail.ru", UserEventType.DELETED));
     }
 
     @Test

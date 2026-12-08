@@ -1,5 +1,6 @@
 package ru.rudnev.userservice.service;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -9,9 +10,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Sort;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import ru.rudnev.userservice.dto.UserEvent;
 import ru.rudnev.userservice.dto.UserRequest;
 import ru.rudnev.userservice.dto.UserResponse;
 import ru.rudnev.userservice.entity.User;
+import ru.rudnev.userservice.entity.UserEventType;
 import ru.rudnev.userservice.exception.EmailAlreadyExistsException;
 import ru.rudnev.userservice.exception.UserNotFoundException;
 import ru.rudnev.userservice.mapper.UserMapper;
@@ -25,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -33,11 +39,27 @@ class UserServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private UserEventProducer userEventProducer;
+
     private UserService userService;
 
     @BeforeEach
     void setUp() {
-        userService = new UserService(userRepository, new UserMapper());
+        userService = new UserService(userRepository, new UserMapper(), userEventProducer);
+        TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    private void commitCallbacks() {
+        TransactionSynchronizationManager.getSynchronizations()
+                .forEach(TransactionSynchronization::afterCommit);
     }
 
     private static User userWithId(Long id, String name, String email, int age) {
@@ -45,8 +67,6 @@ class UserServiceTest {
         ReflectionTestUtils.setField(user, "id", id);
         return user;
     }
-
-    // findAll
 
     @Test
     @DisplayName("findAll: возвращает DTO, отсортированные по id")
@@ -66,11 +86,8 @@ class UserServiceTest {
     @DisplayName("findAll: пустой список")
     void findAll_empty() {
         when(userRepository.findAll(Sort.by("id"))).thenReturn(List.of());
-
         assertEquals(List.of(), userService.findAll());
     }
-
-    // findById
 
     @Test
     @DisplayName("findById: возвращает DTO")
@@ -89,11 +106,8 @@ class UserServiceTest {
     @DisplayName("findById: нет пользователя -> UserNotFoundException")
     void findById_notFound() {
         when(userRepository.findById(99L)).thenReturn(Optional.empty());
-
         assertThrows(UserNotFoundException.class, () -> userService.findById(99L));
     }
-
-    // create
 
     @Test
     @DisplayName("create: сохраняет пользователя и возвращает DTO с id")
@@ -114,10 +128,29 @@ class UserServiceTest {
         assertEquals(25, captor.getValue().getAge());
         assertEquals(7L, result.id());
         assertEquals("Ivan", result.name());
+        verifyNoInteractions(userEventProducer); // событие ожидает commit
     }
 
     @Test
-    @DisplayName("create: email уже существует -> EmailAlreadyExistsException, save не вызывается")
+    @DisplayName("create: CREATED публикуется только после commit")
+    void create_publishesCreatedEventAfterCommit() {
+        when(userRepository.existsByEmail("ivan@mail.ru")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
+            User user = invocation.getArgument(0);
+            ReflectionTestUtils.setField(user, "id", 7L);
+            return user;
+        });
+
+        userService.create(new UserRequest("Ivan", "ivan@mail.ru", 25));
+        verifyNoInteractions(userEventProducer);
+
+        commitCallbacks();
+
+        verify(userEventProducer).sendEvent(new UserEvent("ivan@mail.ru", UserEventType.CREATED));
+    }
+
+    @Test
+    @DisplayName("create: email уже существует -> исключение, save не вызывается")
     void create_duplicateEmail_throws() {
         when(userRepository.existsByEmail("ivan@mail.ru")).thenReturn(true);
 
@@ -125,9 +158,8 @@ class UserServiceTest {
                 () -> userService.create(new UserRequest("Ivan", "ivan@mail.ru", 25)));
 
         verify(userRepository, never()).save(any(User.class));
+        verifyNoInteractions(userEventProducer);
     }
-
-    // update
 
     @Test
     @DisplayName("update: меняет поля существующего пользователя")
@@ -143,6 +175,7 @@ class UserServiceTest {
         assertEquals("ivan.petrov@mail.ru", existing.getEmail());
         assertEquals(26, existing.getAge());
         assertEquals(new UserResponse(1L, "Ivan Petrov", "ivan.petrov@mail.ru", 26, null), result);
+        verifyNoInteractions(userEventProducer);
     }
 
     @Test
@@ -166,29 +199,34 @@ class UserServiceTest {
         assertThrows(EmailAlreadyExistsException.class,
                 () -> userService.update(1L, new UserRequest("Ivan", "anna@mail.ru", 25)));
 
-        assertEquals("ivan@mail.ru", existing.getEmail(), "данные не должны измениться");
+        assertEquals("ivan@mail.ru", existing.getEmail());
         verify(userRepository, never()).saveAndFlush(any(User.class));
     }
 
-    // delete
-
     @Test
-    @DisplayName("delete: удаляет существующего пользователя")
-    void delete_existing() {
-        when(userRepository.existsById(1L)).thenReturn(true);
+    @DisplayName("delete: удаляет пользователя, DELETED публикуется после commit")
+    void delete_existing_publishesDeletedEventAfterCommit() {
+        when(userRepository.findById(1L))
+                .thenReturn(Optional.of(userWithId(1L, "Ivan", "ivan@mail.ru", 25)));
 
         userService.delete(1L);
 
-        verify(userRepository).deleteById(1L);
+        verify(userRepository).delete(any(User.class));
+        verifyNoInteractions(userEventProducer);
+
+        commitCallbacks();
+
+        verify(userEventProducer).sendEvent(new UserEvent("ivan@mail.ru", UserEventType.DELETED));
     }
 
     @Test
-    @DisplayName("delete: нет пользователя -> UserNotFoundException, deleteById не вызывается")
+    @DisplayName("delete: нет пользователя -> исключение, удаление и событие не выполняются")
     void delete_notFound_throws() {
-        when(userRepository.existsById(99L)).thenReturn(false);
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
 
         assertThrows(UserNotFoundException.class, () -> userService.delete(99L));
 
-        verify(userRepository, never()).deleteById(any(Long.class));
+        verify(userRepository, never()).delete(any(User.class));
+        verifyNoInteractions(userEventProducer);
     }
 }
