@@ -1,167 +1,54 @@
-
 package ru.rudnev.userservice.service;
 
-import org.springframework.data.domain.Sort;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-
-import ru.rudnev.userservice.dto.UserEvent;
 import ru.rudnev.userservice.dto.UserRequest;
 import ru.rudnev.userservice.dto.UserResponse;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import ru.rudnev.userservice.entity.User;
-import ru.rudnev.userservice.entity.UserEventType;
-
-import ru.rudnev.userservice.exception.EmailAlreadyExistsException;
-import ru.rudnev.userservice.exception.UserNotFoundException;
-
-import ru.rudnev.userservice.mapper.UserMapper;
-import ru.rudnev.userservice.repository.UserRepository;
-
 import java.util.List;
 
-@Service
-@Transactional(readOnly = true)
-public class UserService {
+/** Бизнес-операции над пользователями. */
+public interface UserService {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(UserService.class);
+    /**
+     * Возвращает всех пользователей, отсортированных по id.
+     *
+     * @return список пользователей, пустой, если их нет
+     */
+    List<UserResponse> findAll();
 
-    private final UserRepository userRepository;
-    private final UserMapper userMapper;
-    private final UserEventProducer userEventProducer;
+    /**
+     * Возвращает пользователя по идентификатору.
+     *
+     * @param id идентификатор пользователя
+     * @return найденный пользователь
+     * @throws ru.rudnev.userservice.exception.UserNotFoundException если пользователя нет
+     */
+    UserResponse findById(Long id);
 
-    public UserService(
-            UserRepository userRepository,
-            UserMapper userMapper,
-            UserEventProducer userEventProducer
-    ) {
-        this.userRepository = userRepository;
-        this.userMapper = userMapper;
-        this.userEventProducer = userEventProducer;
-    }
+    /**
+     * Создаёт пользователя и после успешного commit публикует событие {@code CREATED}.
+     *
+     * @param request данные нового пользователя
+     * @return созданный пользователь
+     * @throws ru.rudnev.userservice.exception.EmailAlreadyExistsException если email уже занят
+     */
+    UserResponse create(UserRequest request);
 
-    public List<UserResponse> findAll() {
+    /**
+     * Обновляет данные пользователя. Событие в Kafka при обновлении не отправляется.
+     *
+     * @param id      идентификатор пользователя
+     * @param request новые данные пользователя
+     * @return обновлённый пользователь
+     * @throws ru.rudnev.userservice.exception.UserNotFoundException      если пользователя нет
+     * @throws ru.rudnev.userservice.exception.EmailAlreadyExistsException если email занят другим пользователем
+     */
+    UserResponse update(Long id, UserRequest request);
 
-        log.debug("Получение списка пользователей");
-
-        return userRepository.findAll(Sort.by("id"))
-                .stream()
-                .map(userMapper::toResponse)
-                .toList();
-    }
-
-    public UserResponse findById(Long id) {
-
-        log.debug("Поиск пользователя id={}", id);
-
-        return userRepository.findById(id)
-                .map(userMapper::toResponse)
-                .orElseThrow(() -> new UserNotFoundException(id));
-    }
-
-    @Transactional
-    public UserResponse create(UserRequest request) {
-
-        log.debug(
-                "Создание пользователя: email={}",
-                request.email()
-        );
-
-        if (userRepository.existsByEmail(request.email())) {
-            throw new EmailAlreadyExistsException(request.email());
-        }
-
-        User saved = userRepository.save(
-                userMapper.toEntity(request)
-        );
-
-        log.info(
-                "Пользователь создан: id={}, email={}",
-                saved.getId(),
-                saved.getEmail()
-        );
-
-        publishEventAfterCommit(
-                new UserEvent(
-                        saved.getEmail(),
-                        UserEventType.CREATED
-                )
-        );
-
-        return userMapper.toResponse(saved);
-    }
-
-    @Transactional
-    public UserResponse update(Long id, UserRequest request) {
-
-        log.debug("Обновление пользователя id={}", id);
-
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new UserNotFoundException(id));
-
-        if (userRepository.existsByEmailAndIdNot(request.email(), id)) {
-            throw new EmailAlreadyExistsException(request.email());
-        }
-
-        userMapper.updateEntity(user, request);
-
-        User saved = userRepository.saveAndFlush(user);
-
-        log.info(
-                "Пользователь обновлён: id={}",
-                saved.getId()
-        );
-
-        return userMapper.toResponse(saved);
-    }
-
-    @Transactional
-    public void delete(Long id) {
-
-        log.debug("Удаление пользователя id={}", id);
-
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new UserNotFoundException(id));
-
-        String email = user.getEmail();
-
-        userRepository.delete(user);
-
-        log.info(
-                "Пользователь удалён: id={}",
-                id
-        );
-
-        publishEventAfterCommit(
-                new UserEvent(
-                        email,
-                        UserEventType.DELETED
-                )
-        );
-    }
-
-    private void publishEventAfterCommit(UserEvent event) {
-
-        TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-
-                    @Override
-                    public void afterCommit() {
-
-                        log.info(
-                                "Отправка события в Kafka: {}",
-                                event
-                        );
-
-                        userEventProducer.sendEvent(event);
-                    }
-                }
-        );
-    }
+    /**
+     * Удаляет пользователя и после успешного commit публикует событие {@code DELETED}.
+     *
+     * @param id идентификатор пользователя
+     * @throws ru.rudnev.userservice.exception.UserNotFoundException если пользователя нет
+     */
+    void delete(Long id);
 }

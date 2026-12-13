@@ -1,4 +1,4 @@
-package ru.rudnev.userservice.service;
+package ru.rudnev.userservice.producer;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -7,7 +7,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.test.util.ReflectionTestUtils;
 import ru.rudnev.userservice.dto.UserEvent;
-import ru.rudnev.userservice.entity.UserEventType;
+import ru.rudnev.userservice.enums.UserEventType;
 
 import java.util.concurrent.CompletableFuture;
 

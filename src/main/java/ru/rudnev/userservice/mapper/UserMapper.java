@@ -3,27 +3,28 @@ package ru.rudnev.userservice.mapper;
 import org.springframework.stereotype.Component;
 import ru.rudnev.userservice.dto.UserRequest;
 import ru.rudnev.userservice.dto.UserResponse;
-import ru.rudnev.userservice.entity.User;
+import ru.rudnev.userservice.entity.UserEntity;
 
+/** Преобразует {@link UserEntity} в DTO и обратно. */
 @Component
 public class UserMapper {
 
-    public User toEntity(UserRequest request) {
-        return new User(request.name(), request.email(), request.age());
+    public UserEntity toEntity(UserRequest request) {
+        return new UserEntity(request.name(), request.email(), request.age());
     }
 
-    public void updateEntity(User user, UserRequest request) {
-        user.setName(request.name());
-        user.setEmail(request.email());
-        user.setAge(request.age());
+    public void updateEntity(UserEntity userEntity, UserRequest request) {
+        userEntity.setName(request.name());
+        userEntity.setEmail(request.email());
+        userEntity.setAge(request.age());
     }
 
-    public UserResponse toResponse(User user) {
+    public UserResponse toResponse(UserEntity userEntity) {
         return new UserResponse(
-                user.getId(),
-                user.getName(),
-                user.getEmail(),
-                user.getAge(),
-                user.getCreatedAt());
+                userEntity.getId(),
+                userEntity.getName(),
+                userEntity.getEmail(),
+                userEntity.getAge(),
+                userEntity.getCreatedAt());
     }
 }

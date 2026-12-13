@@ -14,9 +14,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import ru.rudnev.userservice.dto.UserEvent;
-import ru.rudnev.userservice.entity.User;
-import ru.rudnev.userservice.entity.UserEventType;
-import ru.rudnev.userservice.service.UserEventProducer;
+import ru.rudnev.userservice.entity.UserEntity;
+import ru.rudnev.userservice.enums.UserEventType;
+import ru.rudnev.userservice.producer.UserEventProducer;
 import ru.rudnev.userservice.repository.UserRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -81,7 +81,7 @@ class UserApiIntegrationTest {
                 .andExpect(jsonPath("$.age").value(25))
                 .andExpect(jsonPath("$.createdAt").exists());
 
-        User saved = userRepository.findByEmail("ivan@mail.ru").orElseThrow();
+        UserEntity saved = userRepository.findByEmail("ivan@mail.ru").orElseThrow();
         assertEquals("Ivan", saved.getName());
         assertEquals(1, userRepository.count());
         verify(userEventProducer).sendEvent(new UserEvent("ivan@mail.ru", UserEventType.CREATED));
@@ -176,7 +176,7 @@ class UserApiIntegrationTest {
                 .andExpect(jsonPath("$.email").value("ivan.petrov@mail.ru"))
                 .andExpect(jsonPath("$.age").value(26));
 
-        User updated = userRepository.findById(id).orElseThrow();
+        UserEntity updated = userRepository.findById(id).orElseThrow();
         assertEquals("Ivan Petrov", updated.getName());
         assertEquals("ivan.petrov@mail.ru", updated.getEmail());
         assertEquals(26, updated.getAge());
