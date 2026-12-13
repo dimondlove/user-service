@@ -16,6 +16,8 @@ import ru.rudnev.userservice.dto.UserResponse;
 import ru.rudnev.userservice.exception.EmailAlreadyExistsException;
 import ru.rudnev.userservice.exception.UserNotFoundException;
 import ru.rudnev.userservice.service.UserService;
+import org.springframework.context.annotation.Import;
+import ru.rudnev.userservice.assembler.UserModelAssembler;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,6 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(UserController.class)
+@Import(UserModelAssembler.class)
 class UserControllerTest {
 
     private static final LocalDateTime CREATED_AT = LocalDateTime.of(2026, 11, 29, 12, 0);
@@ -50,38 +53,43 @@ class UserControllerTest {
     // GET /api/users
 
     @Test
-    @DisplayName("GET /api/users: 200 и список DTO")
-    void getAll_returnsList() throws Exception {
+    @DisplayName("GET /api/users: 200, пользователи в _embedded, ссылки HATEOAS")
+    void getAll_returnsHalCollection() throws Exception {
         when(userService.findAll()).thenReturn(List.of(
                 new UserResponse(1L, "Ivan", "ivan@mail.ru", 25, CREATED_AT),
                 new UserResponse(2L, "Anna", "anna@mail.ru", 30, CREATED_AT)));
 
         mockMvc.perform(get("/api/users"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].id").value(1))
-                .andExpect(jsonPath("$[0].name").value("Ivan"))
-                .andExpect(jsonPath("$[0].email").value("ivan@mail.ru"))
-                .andExpect(jsonPath("$[0].age").value(25))
-                .andExpect(jsonPath("$[0].createdAt").exists())
-                .andExpect(jsonPath("$[1].name").value("Anna"));
+                .andExpect(jsonPath("$._embedded.users.length()").value(2))
+                .andExpect(jsonPath("$._embedded.users[0].id").value(1))
+                .andExpect(jsonPath("$._embedded.users[0].name").value("Ivan"))
+                .andExpect(jsonPath("$._embedded.users[0].email").value("ivan@mail.ru"))
+                .andExpect(jsonPath("$._embedded.users[0].age").value(25))
+                .andExpect(jsonPath("$._embedded.users[0].createdAt").exists())
+                .andExpect(jsonPath("$._embedded.users[0]._links.self.href").value("http://localhost/api/users/1"))
+                .andExpect(jsonPath("$._embedded.users[0]._links.users.href").value("http://localhost/api/users"))
+                .andExpect(jsonPath("$._embedded.users[1].name").value("Anna"))
+                .andExpect(jsonPath("$._links.self.href").value("http://localhost/api/users"));
     }
 
+
     @Test
-    @DisplayName("GET /api/users: пустой список -> 200 и []")
-    void getAll_empty_returnsEmptyArray() throws Exception {
+    @DisplayName("GET /api/users: пустой список -> 200, без _embedded, ссылка self есть")
+    void getAll_empty_returnsCollectionWithoutEmbedded() throws Exception {
         when(userService.findAll()).thenReturn(List.of());
 
         mockMvc.perform(get("/api/users"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$._embedded").doesNotExist())
+                .andExpect(jsonPath("$._links.self.href").value("http://localhost/api/users"));
     }
 
     // GET /api/users/{id}
 
     @Test
-    @DisplayName("GET /api/users/{id}: 200 и DTO")
-    void getById_found_returnsUser() throws Exception {
+    @DisplayName("GET /api/users/{id}: 200, DTO и ссылки self/users")
+    void getById_found_returnsUserWithLinks() throws Exception {
         when(userService.findById(1L)).thenReturn(new UserResponse(1L, "Ivan", "ivan@mail.ru", 25, CREATED_AT));
 
         mockMvc.perform(get("/api/users/1"))
@@ -89,7 +97,9 @@ class UserControllerTest {
                 .andExpect(jsonPath("$.id").value(1))
                 .andExpect(jsonPath("$.name").value("Ivan"))
                 .andExpect(jsonPath("$.email").value("ivan@mail.ru"))
-                .andExpect(jsonPath("$.age").value(25));
+                .andExpect(jsonPath("$.age").value(25))
+                .andExpect(jsonPath("$._links.self.href").value("http://localhost/api/users/1"))
+                .andExpect(jsonPath("$._links.users.href").value("http://localhost/api/users"));
     }
 
     @Test
@@ -116,7 +126,7 @@ class UserControllerTest {
     // POST /api/users
 
     @Test
-    @DisplayName("POST /api/users: 201, заголовок Location и тело")
+    @DisplayName("POST /api/users: 201, Location совпадает со ссылкой self")
     void create_valid_returns201() throws Exception {
         when(userService.create(any(UserRequest.class)))
                 .thenReturn(new UserResponse(5L, "Ivan", "ivan@mail.ru", 25, CREATED_AT));
@@ -124,12 +134,13 @@ class UserControllerTest {
         mockMvc.perform(post("/api/users")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"name": "Ivan", "email": "ivan@mail.ru", "age": 25}
-                                """))
+                            {"name": "Ivan", "email": "ivan@mail.ru", "age": 25}
+                            """))
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Location", "http://localhost/api/users/5"))
                 .andExpect(jsonPath("$.id").value(5))
-                .andExpect(jsonPath("$.name").value("Ivan"));
+                .andExpect(jsonPath("$.name").value("Ivan"))
+                .andExpect(jsonPath("$._links.self.href").value("http://localhost/api/users/5"));
     }
 
     @Test

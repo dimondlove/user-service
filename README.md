@@ -10,6 +10,8 @@ REST API для управления пользователями на Spring Bo
 - PostgreSQL 16 (в Docker)
 - Apache Kafka (в Docker, KRaft)
 - JUnit 5, Mockito, MockMvc, Testcontainers
+- Spring HATEOAS (ссылки в формате HAL)
+- springdoc-openapi (Swagger UI)
 
 ## Требования
 
@@ -249,15 +251,17 @@ docker compose up -d
 
 ## API
 
-Базовый URL: `http://localhost:8080/api/users`
+Базовый URL: `http://localhost:8080/api`
 
-| Метод | URL | Описание | Успех | Ошибки |
-|-------|-----|----------|-------|--------|
-| GET | `/api/users` | Список всех пользователей | 200 | |
-| GET | `/api/users/{id}` | Пользователь по id | 200 | 404 |
-| POST | `/api/users` | Создать пользователя | 201 + `Location` | 400, 409 |
-| PUT | `/api/users/{id}` | Обновить пользователя | 200 | 400, 404, 409 |
-| DELETE | `/api/users/{id}` | Удалить пользователя | 204 | 404 |
+| Метод  | URL               | Описание                                   | Успех            | Ошибки        |
+|--------|-------------------|--------------------------------------------|------------------|---------------|
+| GET    | `/api`            | Корневой ресурс со ссылками на ресурсы     | 200              |               |
+| GET    | `/api/users`      | Список всех пользователей                  | 200              |               |
+| GET    | `/api/users/{id}` | Пользователь по id                         | 200              | 400, 404      |
+| POST   | `/api/users`      | Создать пользователя                       | 201 + `Location` | 400, 409      |
+| PUT    | `/api/users/{id}` | Обновить пользователя                      | 200              | 400, 404, 409 |
+| DELETE | `/api/users/{id}` | Удалить пользователя                       | 204              | 404           |
+
 
 ### Тело запроса (POST и PUT)
 
@@ -277,7 +281,7 @@ docker compose up -d
 
 Имя обрезается по краям, email приводится к нижнему регистру. Email должен быть уникальным.
 
-### Ответ
+### Ответ (один пользователь)
 
 ```json
 {
@@ -285,9 +289,40 @@ docker compose up -d
   "name": "Иван",
   "email": "ivan@mail.ru",
   "age": 25,
-  "createdAt": "2026-11-29T12:00:00.123456"
+  "createdAt": "2026-12-12T12:00:00.123456",
+  "_links": {
+    "self":  { "href": "http://localhost:8080/api/users/1" },
+    "users": { "href": "http://localhost:8080/api/users" }
+  }
 }
 ```
+
+### Ответ (список)
+
+```json
+{
+  "_embedded": {
+    "users": [
+      {
+        "id": 1,
+        "name": "Иван",
+        "email": "ivan@mail.ru",
+        "age": 25,
+        "createdAt": "2026-12-12T12:00:00.123456",
+        "_links": {
+          "self":  { "href": "http://localhost:8080/api/users/1" },
+          "users": { "href": "http://localhost:8080/api/users" }
+        }
+      }
+    ]
+  },
+  "_links": {
+    "self": { "href": "http://localhost:8080/api/users" }
+  }
+}
+```
+
+Если пользователей нет, поле `_embedded` в ответе отсутствует.
 
 ### Формат ошибки
 
@@ -308,6 +343,30 @@ docker compose up -d
 | 400 | невалидные данные, сломанный JSON, id не число |
 | 404 | пользователь не найден |
 | 409 | email уже занят |
+
+## Swagger / OpenAPI
+
+Документация API генерируется библиотекой springdoc-openapi. После запуска приложения:
+
+| Что                        | URL                                       |
+|----------------------------|-------------------------------------------|
+| Swagger UI (тестирование)  | http://localhost:8080/swagger-ui.html     |
+| Спецификация OpenAPI (JSON)| http://localhost:8080/v3/api-docs         |
+| Спецификация OpenAPI (YAML)| http://localhost:8080/v3/api-docs.yaml    |
+
+В Swagger UI можно изучить все эндпоинты, схемы запросов и ответов, коды ошибок и выполнить запросы кнопкой **Try it out**.
+
+## HATEOAS
+
+Ответы содержат ссылки в формате HAL (`application/hal+json`), по которым клиент может перемещаться по API.
+
+| Ресурс        | Ссылки                                 |
+|---------------|----------------------------------------|
+| `/api`        | `self`, `users`                        |
+| `/api/users`  | `self` (и `self`, `users` у каждого пользователя в `_embedded.users`) |
+| `/api/users/{id}` | `self`, `users`                    |
+
+Начать можно с `GET /api`, дальше переходить по ссылкам из `_links`. Адрес созданного пользователя также возвращается в заголовке `Location`.
 
 ## Kafka Producer
 
@@ -339,6 +398,8 @@ mvn test
 | `UserServiceImplTest` | юнит-тесты, Mockito | не нужен |
 | `UserEventProducerImplTest` | юнит-тест, `KafkaTemplate` замокан | не нужен |
 | `UserApiIntegrationTest` | сквозные тесты на PostgreSQL в Testcontainers (продюсер Kafka замокан) | **нужен** |
+| `ApiRootControllerTest`  | корневой ресурс API через MockMvc            | не нужен |
+| `UserModelAssemblerTest` | юнит-тест формирования ссылок HATEOAS        | не нужен |
 
 Тестовая БД поднимается и удаляется автоматически и не затрагивает БД из `docker-compose.yml`. Схема в ней создаётся из `init.sql`, перед каждым тестом таблица очищается.
 
@@ -347,7 +408,12 @@ mvn test
 ```text
 src/main/java/ru/rudnev/userservice/
 ├── UserServiceApplication.java
+├── assembler/
+│   └── UserModelAssembler
+├── config/
+│   └── OpenApiConfig
 ├── controller/
+│   ├── ApiRootController
 │   └── UserController
 ├── dto/
 │   ├── ApiError

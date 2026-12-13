@@ -18,6 +18,8 @@ import ru.rudnev.userservice.entity.UserEntity;
 import ru.rudnev.userservice.enums.UserEventType;
 import ru.rudnev.userservice.producer.UserEventProducer;
 import ru.rudnev.userservice.repository.UserRepository;
+import com.jayway.jsonpath.JsonPath;
+import java.net.URI;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -150,17 +152,18 @@ class UserApiIntegrationTest {
 
         mockMvc.perform(get("/api/users"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].name").value("First"))
-                .andExpect(jsonPath("$[1].name").value("Second"));
+                .andExpect(jsonPath("$._embedded.users.length()").value(2))
+                .andExpect(jsonPath("$._embedded.users[0].name").value("First"))
+                .andExpect(jsonPath("$._embedded.users[1].name").value("Second"));
     }
 
     @Test
-    @DisplayName("GET: пустая БД -> []")
-    void getAll_empty_returnsEmptyArray() throws Exception {
+    @DisplayName("GET: пустая БД -> без _embedded")
+    void getAll_empty_returnsNoEmbedded() throws Exception {
         mockMvc.perform(get("/api/users"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$._embedded").doesNotExist())
+                .andExpect(jsonPath("$._links.self.href").exists());
     }
 
     @Test
@@ -247,5 +250,41 @@ class UserApiIntegrationTest {
     void delete_notFound_returns404() throws Exception {
         mockMvc.perform(delete("/api/users/999999"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("HATEOAS: по ссылке self из списка можно получить пользователя")
+    void followSelfLinkFromCollection() throws Exception {
+        long id = createViaApi("Ivan", "ivan@mail.ru", 25);
+
+        String body = mockMvc.perform(get("/api/users"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String href = JsonPath.read(body, "$._embedded.users[0]._links.self.href");
+
+        mockMvc.perform(get(URI.create(href)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.name").value("Ivan"));
+    }
+
+    @Test
+    @DisplayName("HATEOAS: корневой ресурс ведёт на коллекцию пользователей")
+    void rootLinksToUsers() throws Exception {
+        mockMvc.perform(get("/api"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$._links.users.href").value("http://localhost/api/users"));
+    }
+
+    @Test
+    @DisplayName("Swagger: /v3/api-docs возвращает спецификацию с описанием эндпоинтов")
+    void openApiDocs_areAvailable() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.openapi").exists())
+                .andExpect(jsonPath("$.info.title").value("User Service API"))
+                .andExpect(jsonPath("$.paths['/api/users']").exists())
+                .andExpect(jsonPath("$.paths['/api/users/{id}']").exists())
+                .andExpect(jsonPath("$.paths['/api']").exists());
     }
 }
