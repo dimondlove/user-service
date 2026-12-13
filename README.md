@@ -198,7 +198,7 @@ docker exec -it kafka /opt/kafka/bin/kafka-topics.sh \
 spring.kafka.bootstrap-servers=localhost:9092
 
 spring.kafka.producer.key-serializer=org.apache.kafka.common.serialization.StringSerializer
-spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JsonSerializer
+spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JacksonJsonSerializer
 
 app.kafka.topic.user-events=user-events
 ```
