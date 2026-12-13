@@ -336,8 +336,9 @@ mvn test
 | Класс | Тип | Docker |
 |-------|-----|--------|
 | `UserControllerTest` | API через MockMvc, сервис замокан | не нужен |
-| `UserServiceTest` | юнит-тесты, Mockito | не нужен |
-| `UserApiIntegrationTest` | сквозные тесты на PostgreSQL в Testcontainers | **нужен** |
+| `UserServiceImplTest` | юнит-тесты, Mockito | не нужен |
+| `UserEventProducerTest` | юнит-тест, `KafkaTemplate` замокан | не нужен |
+| `UserApiIntegrationTest` | сквозные тесты на PostgreSQL в Testcontainers (продюсер Kafka замокан) | **нужен** |
 
 Тестовая БД поднимается и удаляется автоматически и не затрагивает БД из `docker-compose.yml`. Схема в ней создаётся из `init.sql`, перед каждым тестом таблица очищается.
 
@@ -349,11 +350,13 @@ src/main/java/ru/rudnev/userservice/
 ├── controller/
 │   └── UserController
 ├── dto/
+│   ├── ApiError
+│   ├── UserEvent
 │   ├── UserRequest
-│   ├── UserResponse
-│   └── UserEvent
+│   └── UserResponse
 ├── entity/
-│   ├── User
+│   └── UserEntity
+├── enums/
 │   └── UserEventType
 ├── exception/
 │   ├── UserNotFoundException
@@ -361,14 +364,17 @@ src/main/java/ru/rudnev/userservice/
 │   └── GlobalExceptionHandler
 ├── mapper/
 │   └── UserMapper
+├── producer/
+│   └── UserEventProducer
 ├── repository/
 │   └── UserRepository
 └── service/
-    ├── UserService
-    └── UserEventProducer
+    ├── UserService            (интерфейс)
+    └── impl/
+        └── UserServiceImpl    (реализация)
 ```
 
-Entity наружу не отдаётся: контроллер работает только с DTO.
+Контроллер зависит от интерфейса `UserService`, реализацию подставляет Spring. Entity наружу не отдаётся: контроллер работает только с DTO.
 
 ## Логи
 
