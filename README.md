@@ -337,7 +337,7 @@ mvn test
 |-------|-----|--------|
 | `UserControllerTest` | API через MockMvc, сервис замокан | не нужен |
 | `UserServiceImplTest` | юнит-тесты, Mockito | не нужен |
-| `UserEventProducerTest` | юнит-тест, `KafkaTemplate` замокан | не нужен |
+| `UserEventProducerImplTest` | юнит-тест, `KafkaTemplate` замокан | не нужен |
 | `UserApiIntegrationTest` | сквозные тесты на PostgreSQL в Testcontainers (продюсер Kafka замокан) | **нужен** |
 
 Тестовая БД поднимается и удаляется автоматически и не затрагивает БД из `docker-compose.yml`. Схема в ней создаётся из `init.sql`, перед каждым тестом таблица очищается.
@@ -365,7 +365,9 @@ src/main/java/ru/rudnev/userservice/
 ├── mapper/
 │   └── UserMapper
 ├── producer/
-│   └── UserEventProducer
+│   ├── UserEventProducer          (интерфейс)
+│   └── impl/
+│       └── UserEventProducerImpl  (реализация)
 ├── repository/
 │   └── UserRepository
 └── service/

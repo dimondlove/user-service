@@ -1,4 +1,4 @@
-package ru.rudnev.userservice.producer;
+package ru.rudnev.userservice.producer.impl;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,23 +16,23 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class UserEventProducerTest {
+class UserEventProducerImplTest {
 
     private static final String TOPIC = "user-events";
 
     private KafkaTemplate<String, UserEvent> kafkaTemplate;
-    private UserEventProducer producer;
+    private UserEventProducerImpl producer;
 
     @BeforeEach
+    @SuppressWarnings("unchecked")
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        producer = new UserEventProducer(kafkaTemplate);
+        producer = new UserEventProducerImpl(kafkaTemplate);
         ReflectionTestUtils.setField(producer, "topic", TOPIC);
     }
 
     @Test
     @DisplayName("sendEvent: отправляет событие в настроенный topic с email в качестве key")
-    @SuppressWarnings("unchecked")
     void sendEvent_sendsToKafka() {
         UserEvent event = new UserEvent("ivan@mail.ru", UserEventType.CREATED);
         CompletableFuture<SendResult<String, UserEvent>> future =
