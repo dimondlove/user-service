@@ -29,8 +29,7 @@ public class UserModelAssembler
     }
 
     @Override
-    public CollectionModel<EntityModel<UserResponse>> toCollectionModel(
-            Iterable<? extends UserResponse> users
+    public CollectionModel<EntityModel<UserResponse>> toCollectionModel(Iterable<? extends UserResponse> users
     ) {
         CollectionModel<EntityModel<UserResponse>> model =
                 RepresentationModelAssembler.super.toCollectionModel(users);
